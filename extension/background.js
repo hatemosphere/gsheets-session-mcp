@@ -162,6 +162,12 @@ async function runInSheet(action, params) {
   return reply.result;
 }
 
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type !== 'gsheets-session-wake') return;
+  if (socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
+  clearTimeout(reconnectTimer);
+  connect();
+});
 chrome.runtime.onInstalled.addListener(connect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
