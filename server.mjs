@@ -33,8 +33,8 @@ const activityState = new Map();
 let activityQueue = Promise.resolve();
 
 // Per-spreadsheet save session: spreadsheetId -> { sid, rev, reqId }.
-// sid is generated fresh; stale rev is tolerated (server applies OT), so none of
-// this needs to persist across restarts.
+// sid is generated fresh. rev starts unknown and is seeded from the revision
+// tiles on the first write: /save rejects a rev that is far behind (error 550).
 const sessions = new Map();
 function session(spreadsheetId) {
   let s = sessions.get(spreadsheetId);
@@ -194,9 +194,15 @@ async function writeCells(spreadsheetId, gid, edits) {
     if (typeof e.value !== 'string' && typeof e.value !== 'number') throw new Error(`value for ${e.a1} must be string or number`);
   }
   const s = session(spreadsheetId);
+  if (!s.rev) s.rev = await latestRevision(spreadsheetId);
   s.reqId++;
   const bundles = buildBundles(gid, s.sid, edits, s.reqId);
-  const res = await browserHttp('write', { spreadsheetId, gid, sid: s.sid, bundles, rev: s.rev });
+  let res = await browserHttp('write', { spreadsheetId, gid, sid: s.sid, bundles, rev: s.rev });
+  if (isStaleRev(res)) {
+    s.rev = await latestRevision(spreadsheetId);
+    res = await browserHttp('write', { spreadsheetId, gid, sid: s.sid, bundles, rev: s.rev });
+    if (isStaleRev(res)) throw new Error('Google rejected the save (error 550) at the current revision. The Sheets tab session is stale: reload the tab and retry.');
+  }
   if (res.status < 200 || res.status >= 300) throw new Error(`save ${res.status}: ${res.text.slice(0, 300)}`);
   try {
     const json = JSON.parse(res.text.replace(/^\)\]\}'\n?/, ''));
@@ -225,6 +231,14 @@ async function getSelection(spreadsheetId, gid, includeValues) {
 }
 
 // --- revisions ---
+async function latestRevision(spreadsheetId) {
+  return (await fetchRevisionTiles(spreadsheetId)).revisions[0]?.range.end ?? 0;
+}
+
+function isStaleRev(res) {
+  return /\["er",(?:null,){4}550\b/.test(res.text);
+}
+
 async function fetchRevisionTiles(spreadsheetId) {
   const res = await browserHttp('revision_tiles', { spreadsheetId });
   if (res.status < 200 || res.status >= 300) throw new Error(`revision tiles ${res.status}: ${res.text.slice(0, 200)}`);

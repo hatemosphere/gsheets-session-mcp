@@ -122,6 +122,12 @@
     }));
   }
 
+  // An idle MV3 service worker only wakes on events, so after the MCP starts the
+  // bridge would wait for the next alarm (up to a minute). Nudge it from the tab.
+  const wake = () => { chrome.runtime.sendMessage({ type: 'gsheets-session-wake' }).catch(() => {}); };
+  wake();
+  setInterval(wake, 3_000);
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== 'gsheets-session-request') return;
     const run = message.action === 'read' ? readRange(message.params)
